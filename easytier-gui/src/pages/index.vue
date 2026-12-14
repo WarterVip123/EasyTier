@@ -30,6 +30,7 @@ import {
   saveVpnTileStoppedInstanceIds,
 } from '~/composables/config'
 import ModeSwitcher from '~/components/ModeSwitcher.vue'
+import LaunchScreen from '~/components/LaunchScreen.vue'
 import { getEasytierVersion, getServiceStatus, getManagementStatus } from '~/composables/backend'
 import { managementWarningDetails, type OperationOutcome } from '~/composables/management_status'
 
@@ -340,10 +341,42 @@ async function handleMobileVpnTileAction(action: 'start' | 'stop') {
   }
 }
 
+// ===== 安卓开屏页：显示状态 + 连接动作（复用现有 tile 逻辑）=====
+const showLaunch = ref(type() === 'android')
+const launchBusy = ref(false)
+const launchNetworkName = ref('我的网络')
+
+async function refreshLaunchNetworkName() {
+  if (type() !== 'android') return
+  try {
+    const id = loadLastNetworkInstanceId()
+    if (!id) return
+    const cfg = await remoteClient.value.get_network_config(id)
+    const name = (cfg as any)?.network_name
+    if (name) launchNetworkName.value = name
+  } catch { /* 取不到就用默认名 */ }
+}
+
+async function onLaunchToggle() {
+  if (launchBusy.value) return
+  launchBusy.value = true
+  try {
+    if (instanceId.value && clientRunning.value) {
+      await handleMobileVpnTileAction('stop')
+    } else {
+      await handleMobileVpnTileAction('start')
+    }
+  } finally {
+    launchBusy.value = false
+  }
+}
+// ===== 开屏页结束 =====
+
 watch(instanceId, async (newVal) => {
   if (newVal) {
     try {
       await saveLastNetworkInstanceId(newVal);
+      void refreshLaunchNetworkName()
     } catch (error) {
       toast.add({ severity: 'error', summary: t('error'), detail: String(error), life: 8000 })
     }
@@ -559,6 +592,14 @@ const configServerConnectionStatus = computed(() => {
 
 <template>
   <div id="root" class="flex flex-col">
+    <LaunchScreen
+      v-if="showLaunch"
+      :network-name="launchNetworkName"
+      :connected="!!instanceId && clientRunning"
+      :busy="launchBusy"
+      @toggle="onLaunchToggle"
+      @more="showLaunch = false"
+    />
     <Dialog v-model:visible="aboutVisible" modal :header="t('about.title')" :style="{ width: '70%' }">
       <About />
     </Dialog>
